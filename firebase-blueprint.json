@@ -1,0 +1,572 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account profile and rule-governed RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "patient",
+            "caregiver",
+            "family_member",
+            "hospital_staff",
+            "hospital_admin",
+            "verification_staff",
+            "department_coordinator",
+            "platform_admin"
+          ]
+        },
+        "requestedRole": { "type": "string", "maxLength": 64 },
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "staffApproved": { "type": "boolean" },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "retentionDays": { "type": "number" },
+        "privacyPolicyAcceptedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "language", "theme", "createdAt", "updatedAt"]
+    },
+    "AdminBootstrapLock": {
+      "title": "AdminBootstrapLock",
+      "description": "Immutable one-time lock preventing repeated Platform Admin bootstrap claims.",
+      "type": "object",
+      "properties": {
+        "claimedBy": { "type": "string", "maxLength": 128 },
+        "claimedMode": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["claimedBy", "claimedMode", "createdAt"]
+    },
+    "Facility": {
+      "title": "Facility",
+      "description": "Bhopal healthcare facility catalog entry with reliability, freshness, provenance, and accessibility attributes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "nameHi": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["government", "trust", "private", "clinic"] },
+        "city": { "type": "string", "maxLength": 64 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 240 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 40 },
+        "specialties": { "type": "array" },
+        "services": { "type": "array" },
+        "accessibility": { "type": "object" },
+        "reliabilityScore": { "type": "number" },
+        "freshnessStatus": { "type": "string", "enum": ["recently_verified", "due", "outdated", "unverified"] },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "reported", "independently_verified"] },
+        "lastVerifiedAt": { "type": "string", "maxLength": 64 },
+        "verifiedBy": { "type": "string", "maxLength": 120 },
+        "reportedBy": { "type": "string", "maxLength": 128 },
+        "sourceName": { "type": "string", "maxLength": 120 },
+        "sourceUrl": { "type": "string", "maxLength": 240 },
+        "completenessScore": { "type": "number" },
+        "queueEstimateMins": { "type": "number" },
+        "costRangeInr": { "type": "string", "maxLength": 80 },
+        "emergencyAvailable": { "type": "boolean" },
+        "downtimeNotice": { "type": "string", "maxLength": 240 },
+        "isPublicCatalog": { "type": "boolean" },
+        "isSampleData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "type", "city", "zone", "address", "reliabilityScore", "freshnessStatus", "isPublicCatalog", "isSampleData", "createdAt", "updatedAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Hospital clinical/support department operational readiness.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "headRole": { "type": "string", "maxLength": 120 },
+        "bedCapacity": { "type": "number" },
+        "operationalStatus": { "type": "string", "enum": ["operational", "congested", "limited", "downtime"] },
+        "avgWaitMins": { "type": "number" },
+        "isPublicCatalog": { "type": "boolean" },
+        "authorizedUids": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["facilityId", "name", "operationalStatus", "isPublicCatalog", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "VerificationRecord": {
+      "title": "VerificationRecord",
+      "description": "Independent verification audit event for a facility.",
+      "type": "object",
+      "properties": {
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "reviewerId": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["verified", "flagged", "pending"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "freshnessScore": { "type": "number" },
+        "verificationSource": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["facilityId", "reviewerId", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "DataConflict": {
+      "title": "DataConflict",
+      "description": "Conflicting facility data report awaiting independent verification.",
+      "type": "object",
+      "properties": {
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "reportedBy": { "type": "string", "maxLength": 128 },
+        "field": { "type": "string", "maxLength": 80 },
+        "currentValue": { "type": "string", "maxLength": 240 },
+        "reportedValue": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "resolutionNotes": { "type": "string", "maxLength": 400 },
+        "resolvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["facilityId", "reportedBy", "field", "reportedValue", "status", "createdAt", "updatedAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Consent-backed patient referral and emergency transfer passport.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientAlias": { "type": "string", "maxLength": 120 },
+        "fromFacilityId": { "type": "string", "maxLength": 128 },
+        "fromFacilityName": { "type": "string", "maxLength": 160 },
+        "toFacilityId": { "type": "string", "maxLength": 128 },
+        "toFacilityName": { "type": "string", "maxLength": 160 },
+        "urgency": { "type": "string", "enum": ["routine", "priority", "emergency"] },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["submitted", "acknowledged", "accepted", "declined", "completed"] },
+        "consentToken": { "type": "string", "maxLength": 128 },
+        "consentExpiresAt": { "type": "string", "maxLength": 64 },
+        "authorizedUids": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "toFacilityId", "urgency", "reason", "status", "authorizedUids", "createdAt", "updatedAt"]
+    },
+    "MedicalDocument": {
+      "title": "MedicalDocument",
+      "description": "Patient-owned organized medical document record backed by Firebase Storage path.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["prescription", "lab_report", "discharge_summary", "imaging", "insurance", "other"] },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "documentDate": { "type": "string", "maxLength": 40 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "fileSizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 320 },
+        "storageStatus": { "type": "string", "enum": ["firebase_storage", "metadata_only_pending_storage"] },
+        "summaryNote": { "type": "string", "maxLength": 600 },
+        "sharedWithFamily": { "type": "boolean" },
+        "authorizedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "title", "category", "fileName", "authorizedUids", "createdAt", "updatedAt"]
+    },
+    "MedicalTimelineEvent": {
+      "title": "MedicalTimelineEvent",
+      "description": "Patient-approved chronological care event.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "eventDate": { "type": "string", "maxLength": 40 },
+        "eventType": { "type": "string", "enum": ["visit", "lab", "procedure", "referral", "discharge", "follow_up"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "authorizedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "eventDate", "eventType", "title", "authorizedUids", "createdAt", "updatedAt"]
+    },
+    "CareJourney": {
+      "title": "CareJourney",
+      "description": "Step-by-step healthcare visit preparation and follow-up plan.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "stage": { "type": "string", "enum": ["preparation", "scheduled", "in_visit", "follow_up", "completed"] },
+        "steps": { "type": "array" },
+        "authorizedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "title", "stage", "steps", "authorizedUids", "createdAt", "updatedAt"]
+    },
+    "AppointmentRecord": {
+      "title": "AppointmentRecord",
+      "description": "Patient appointment and readiness checklist.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "department": { "type": "string", "maxLength": 120 },
+        "scheduledAt": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["scheduled", "ready", "completed", "cancelled", "no_show"] },
+        "readinessItems": { "type": "array" },
+        "authorizedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "facilityName", "department", "scheduledAt", "status", "authorizedUids", "createdAt", "updatedAt"]
+    },
+    "FollowUpTask": {
+      "title": "FollowUpTask",
+      "description": "Post-visit follow-up reminder and completion state.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "completed", "overdue"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "authorizedUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "title", "dueDate", "status", "authorizedUids", "createdAt", "updatedAt"]
+    },
+    "CaregiverPermission": {
+      "title": "CaregiverPermission",
+      "description": "Explicit grant/revoke access control for family caregivers.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "caregiverUid": { "type": "string", "maxLength": 128 },
+        "caregiverEmail": { "type": "string", "maxLength": 200 },
+        "caregiverName": { "type": "string", "maxLength": 120 },
+        "relationship": { "type": "string", "maxLength": 60 },
+        "scopes": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "caregiverEmail", "relationship", "scopes", "status", "createdAt", "updatedAt"]
+    },
+    "CostRecord": {
+      "title": "CostRecord",
+      "description": "Patient visit cost estimate and disclosed fee breakdown.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "procedureName": { "type": "string", "maxLength": 160 },
+        "minEstimateInr": { "type": "number" },
+        "maxEstimateInr": { "type": "number" },
+        "schemeCoverage": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "facilityName", "procedureName", "minEstimateInr", "maxEstimateInr", "createdAt", "updatedAt"]
+    },
+    "InsuranceChecklist": {
+      "title": "InsuranceChecklist",
+      "description": "Insurance and health scheme document readiness checklist.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128 },
+        "schemeName": { "type": "string", "maxLength": 120 },
+        "policyReference": { "type": "string", "maxLength": 100 },
+        "items": { "type": "array" },
+        "readinessPercent": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "schemeName", "items", "readinessPercent", "createdAt", "updatedAt"]
+    },
+    "FeedbackTicket": {
+      "title": "FeedbackTicket",
+      "description": "Patient complaint or service feedback resolution record.",
+      "type": "object",
+      "properties": {
+        "submittedBy": { "type": "string", "maxLength": 128 },
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["wait_time", "accessibility", "billing", "information_accuracy", "staff_coordination", "other"] },
+        "description": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["submitted", "under_review", "resolved"] },
+        "resolutionNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submittedBy", "facilityId", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "HospitalOperationItem": {
+      "title": "HospitalOperationItem",
+      "description": "Facility-scoped operational item for staff shifts, equipment, inventory, bed turnover, handover logs, downtime alerts, or resource gaps.",
+      "type": "object",
+      "properties": {
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "facilityName": { "type": "string", "maxLength": 160 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorizedUids": { "type": "array" },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "maxLength": 60 },
+        "quantity": { "type": "number" },
+        "threshold": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "shiftWindow": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["facilityId", "ownerId", "authorizedUids", "title", "status", "createdAt", "updatedAt"]
+    },
+    "DisruptionRecord": {
+      "title": "DisruptionRecord",
+      "description": "Verified healthcare access disruption event in Bhopal network.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "severity": { "type": "string", "enum": ["low", "moderate", "high", "critical"] },
+        "status": { "type": "string", "enum": ["active", "monitoring", "resolved"] },
+        "affectedFacilityIds": { "type": "array" },
+        "description": { "type": "string", "maxLength": 600 },
+        "reportedBy": { "type": "string", "maxLength": 128 },
+        "isPublicCatalog": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "zone", "severity", "status", "isPublicCatalog", "reportedBy", "createdAt", "updatedAt"]
+    },
+    "SimulationScenario": {
+      "title": "SimulationScenario",
+      "description": "Saved emergency what-if capacity simulation run.",
+      "type": "object",
+      "properties": {
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "surgeMultiplier": { "type": "number" },
+        "staffAvailabilityPct": { "type": "number" },
+        "bedTurnoverHours": { "type": "number" },
+        "projectedOverflowRisk": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["createdBy", "title", "surgeMultiplier", "staffAvailabilityPct", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User-targeted in-app notification.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["referral", "appointment", "follow_up", "facility_change", "verification", "low_stock", "equipment", "handover", "disruption"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "link": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "type", "title", "message", "read", "createdAt"]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "Purpose-specific patient consent grant or withdrawal record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "scope": { "type": "string", "maxLength": 120 },
+        "purpose": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "enum": ["granted", "withdrawn"] },
+        "granted": { "type": "boolean" },
+        "retentionDays": { "type": "number" },
+        "policyVersion": { "type": "string", "maxLength": 40 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "scope", "granted", "createdAt", "updatedAt"]
+    },
+    "PrivacyRequest": {
+      "title": "PrivacyRequest",
+      "description": "User-submitted data export or account deletion governance request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["data_export", "account_deletion"] },
+        "status": { "type": "string", "enum": ["submitted", "in_review", "completed", "cancelled"] },
+        "reason": { "type": "string", "maxLength": 500 },
+        "retentionDays": { "type": "number" },
+        "resolutionNotes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable provenance and security audit event log.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 120 },
+        "resourceType": { "type": "string", "maxLength": 80 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "facilityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorRole", "action", "resourceType", "resourceId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/AdminBootstrapLock" },
+      "description": "Immutable one-time Platform Admin bootstrap claim lock."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and role/hospital assignment isolated to owner or platform admin."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Platform admin marker collection."
+    },
+    "/facilities/{facilityId}": {
+      "schema": { "$ref": "#/entities/Facility" },
+      "description": "Publicly discoverable Bhopal healthcare facility catalog with provenance."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Hospital departments and operational statuses scoped by facilityId."
+    },
+    "/verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/VerificationRecord" },
+      "description": "Independent facility data verification history."
+    },
+    "/dataConflicts/{conflictId}": {
+      "schema": { "$ref": "#/entities/DataConflict" },
+      "description": "User/staff-reported facility information conflicts."
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/Referral" },
+      "description": "Patient referrals and emergency transfer passports scoped by patient, caregiver, and facility."
+    },
+    "/medicalDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/MedicalDocument" },
+      "description": "Patient medical document metadata & Storage paths."
+    },
+    "/medicalTimeline/{eventId}": {
+      "schema": { "$ref": "#/entities/MedicalTimelineEvent" },
+      "description": "Chronological patient-approved medical events."
+    },
+    "/careJourneys/{journeyId}": {
+      "schema": { "$ref": "#/entities/CareJourney" },
+      "description": "Step-by-step visit preparation journeys."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/AppointmentRecord" },
+      "description": "Patient appointments and readiness checklists."
+    },
+    "/followUps/{followUpId}": {
+      "schema": { "$ref": "#/entities/FollowUpTask" },
+      "description": "Patient follow-up tasks and reminders."
+    },
+    "/caregiverPermissions/{permissionId}": {
+      "schema": { "$ref": "#/entities/CaregiverPermission" },
+      "description": "Family caregiver access grants and revocations."
+    },
+    "/costRecords/{costId}": {
+      "schema": { "$ref": "#/entities/CostRecord" },
+      "description": "Hospital visit cost estimates and plans."
+    },
+    "/insuranceChecklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/InsuranceChecklist" },
+      "description": "Insurance and scheme document readiness checklists."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackTicket" },
+      "description": "Patient feedback and resolution tracking tickets."
+    },
+    "/staffShifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped hospital staff shift coordination records."
+    },
+    "/equipment/{equipmentId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped hospital equipment readiness records."
+    },
+    "/inventory/{inventoryId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped critical supply stock and low-stock alerts."
+    },
+    "/bedTurnover/{bedId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped bed turnover workflow tracking."
+    },
+    "/handoverLogs/{logId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped shift handover operational logs."
+    },
+    "/downtimeAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped temporary service downtime alerts."
+    },
+    "/resourceGaps/{gapId}": {
+      "schema": { "$ref": "#/entities/HospitalOperationItem" },
+      "description": "Facility-scoped hospital resource gap records."
+    },
+    "/disruptions/{disruptionId}": {
+      "schema": { "$ref": "#/entities/DisruptionRecord" },
+      "description": "Healthcare disruption radar alerts."
+    },
+    "/simulations/{simulationId}": {
+      "schema": { "$ref": "#/entities/SimulationScenario" },
+      "description": "Saved emergency what-if simulation scenarios."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "In-app notifications per user."
+    },
+    "/consents/{consentId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "Purpose-specific user consent history records."
+    },
+    "/privacyRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PrivacyRequest" },
+      "description": "Patient data export and account deletion governance requests."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable provenance and RBAC audit trail."
+    }
+  }
+}

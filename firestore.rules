@@ -1,0 +1,937 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSignedInAndVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasUserDoc() {
+      return isSignedInAndVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isPlatformAdmin() {
+      return isSignedInAndVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (hasUserDoc() && userDoc().role == 'platform_admin')
+      );
+    }
+
+    function isApprovedVerifier() {
+      return isPlatformAdmin() || (
+        hasUserDoc() &&
+        userDoc().staffApproved == true &&
+        userDoc().role == 'verification_staff'
+      );
+    }
+
+    function isApprovedHospitalStaff() {
+      return hasUserDoc() &&
+        userDoc().staffApproved == true &&
+        userDoc().role in ['hospital_admin', 'hospital_staff', 'department_coordinator'];
+    }
+
+    function isFacilityStaff(facId) {
+      return isPlatformAdmin() || (
+        isApprovedHospitalStaff() &&
+        ('hospitalId' in userDoc()) &&
+        userDoc().hospitalId == facId
+      );
+    }
+
+    function isFacilityAdmin(facId) {
+      return isPlatformAdmin() || (
+        hasUserDoc() &&
+        userDoc().staffApproved == true &&
+        userDoc().role == 'hospital_admin' &&
+        ('hospitalId' in userDoc()) &&
+        userDoc().hospitalId == facId
+      );
+    }
+
+    function isAnyApprovedOperationalRole() {
+      return isPlatformAdmin() || (
+        hasUserDoc() &&
+        userDoc().staffApproved == true &&
+        userDoc().role in ['hospital_admin', 'hospital_staff', 'department_coordinator', 'verification_staff']
+      );
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'patient',
+        'caregiver',
+        'family_member',
+        'hospital_staff',
+        'hospital_admin',
+        'verification_staff',
+        'department_coordinator',
+        'platform_admin'
+      ];
+    }
+
+    function isSelfAssignableRole(role) {
+      return role in ['patient', 'caregiver', 'family_member'];
+    }
+
+    function isValidBoundedList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'language', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'requestedRole', 'hospitalId', 'staffApproved',
+          'language', 'theme', 'emergencyContact', 'retentionDays', 'privacyPolicyAcceptedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        isValidRole(data.role) &&
+        data.language in ['en', 'hi'] &&
+        data.theme in ['light', 'dark'] &&
+        (!('requestedRole' in data) || (data.requestedRole is string && data.requestedRole.size() <= 64)) &&
+        (!('hospitalId' in data) || (data.hospitalId is string && data.hospitalId.size() <= 128)) &&
+        (!('staffApproved' in data) || data.staffApproved is bool) &&
+        (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120)) &&
+        (!('retentionDays' in data) || (data.retentionDays is number && data.retentionDays >= 30 && data.retentionDays <= 3650)) &&
+        (!('privacyPolicyAcceptedAt' in data) || (data.privacyPolicyAcceptedAt is string && data.privacyPolicyAcceptedAt.size() <= 64));
+    }
+
+    function isValidFacility(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'city', 'zone', 'address', 'reliabilityScore', 'freshnessStatus', 'isPublicCatalog', 'isSampleData', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'nameHi', 'type', 'city', 'zone', 'address', 'lat', 'lng', 'phone',
+          'specialties', 'services', 'accessibility', 'reliabilityScore', 'freshnessStatus',
+          'verificationStatus', 'lastVerifiedAt', 'verifiedBy', 'reportedBy', 'sourceName', 'sourceUrl',
+          'completenessScore', 'queueEstimateMins', 'costRangeInr', 'emergencyAvailable',
+          'downtimeNotice', 'isPublicCatalog', 'isSampleData', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        (!('nameHi' in data) || (data.nameHi is string && data.nameHi.size() <= 160)) &&
+        data.type in ['government', 'trust', 'private', 'clinic'] &&
+        data.city is string && data.city.size() <= 64 &&
+        data.zone is string && data.zone.size() <= 80 &&
+        data.address is string && data.address.size() <= 240 &&
+        data.reliabilityScore is number && data.reliabilityScore >= 0 && data.reliabilityScore <= 100 &&
+        data.freshnessStatus in ['recently_verified', 'due', 'outdated', 'unverified'] &&
+        (!('verificationStatus' in data) || data.verificationStatus in ['unverified', 'reported', 'independently_verified']) &&
+        data.isPublicCatalog is bool &&
+        data.isSampleData is bool &&
+        (!('specialties' in data) || isValidBoundedList(data.specialties, 25)) &&
+        (!('services' in data) || isValidBoundedList(data.services, 30)) &&
+        (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 240)) &&
+        (!('reportedBy' in data) || (data.reportedBy is string && data.reportedBy.size() <= 128)) &&
+        (!('downtimeNotice' in data) || (data.downtimeNotice is string && data.downtimeNotice.size() <= 240));
+    }
+
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['facilityId', 'name', 'operationalStatus', 'isPublicCatalog', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'facilityId', 'name', 'headRole', 'bedCapacity', 'operationalStatus', 'avgWaitMins', 'isPublicCatalog', 'authorizedUids', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.facilityId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.operationalStatus in ['operational', 'congested', 'limited', 'downtime'] &&
+        data.isPublicCatalog is bool &&
+        isValidId(data.updatedBy) &&
+        (!('authorizedUids' in data) || isValidBoundedList(data.authorizedUids, 25));
+    }
+
+    function isValidVerification(data) {
+      return data.keys().hasAll(['facilityId', 'reviewerId', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['facilityId', 'facilityName', 'reviewerId', 'reviewerName', 'status', 'notes', 'freshnessScore', 'verificationSource', 'createdAt', 'updatedAt']) &&
+        isValidId(data.facilityId) &&
+        isValidId(data.reviewerId) &&
+        data.status in ['verified', 'flagged', 'pending'] &&
+        data.notes is string && data.notes.size() <= 600 &&
+        (!('facilityName' in data) || (data.facilityName is string && data.facilityName.size() <= 160)) &&
+        (!('reviewerName' in data) || (data.reviewerName is string && data.reviewerName.size() <= 120)) &&
+        (!('verificationSource' in data) || (data.verificationSource is string && data.verificationSource.size() <= 160));
+    }
+
+    function isValidDataConflict(data) {
+      return data.keys().hasAll(['facilityId', 'reportedBy', 'field', 'reportedValue', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['facilityId', 'facilityName', 'reportedBy', 'field', 'currentValue', 'reportedValue', 'description', 'status', 'resolutionNotes', 'resolvedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.facilityId) &&
+        isValidId(data.reportedBy) &&
+        data.field is string && data.field.size() >= 1 && data.field.size() <= 80 &&
+        data.reportedValue is string && data.reportedValue.size() >= 1 && data.reportedValue.size() <= 240 &&
+        data.status in ['open', 'investigating', 'resolved', 'dismissed'] &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 400)) &&
+        (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 128));
+    }
+
+    function isValidReferral(data) {
+      return data.keys().hasAll(['patientId', 'toFacilityId', 'urgency', 'reason', 'status', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'patientId', 'patientAlias', 'fromFacilityId', 'fromFacilityName', 'toFacilityId', 'toFacilityName',
+          'urgency', 'reason', 'status', 'consentToken', 'consentExpiresAt', 'authorizedUids', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.patientId) &&
+        isValidId(data.toFacilityId) &&
+        (!('fromFacilityId' in data) || isValidId(data.fromFacilityId)) &&
+        data.urgency in ['routine', 'priority', 'emergency'] &&
+        data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 500 &&
+        data.status in ['submitted', 'acknowledged', 'accepted', 'declined', 'completed'] &&
+        isValidBoundedList(data.authorizedUids, 20) &&
+        data.patientId in data.authorizedUids &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('patientAlias' in data) || (data.patientAlias is string && data.patientAlias.size() <= 120));
+    }
+
+    function isValidMedicalDocument(data) {
+      return data.keys().hasAll(['patientId', 'title', 'category', 'fileName', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'patientId', 'title', 'category', 'facilityName', 'documentDate', 'fileName', 'mimeType',
+          'fileSizeBytes', 'storagePath', 'storageStatus', 'summaryNote', 'sharedWithFamily',
+          'authorizedUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.patientId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category in ['prescription', 'lab_report', 'discharge_summary', 'imaging', 'insurance', 'other'] &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 320)) &&
+        (!('storageStatus' in data) || data.storageStatus in ['firebase_storage', 'metadata_only_pending_storage']) &&
+        isValidBoundedList(data.authorizedUids, 20) &&
+        data.patientId in data.authorizedUids &&
+        (!('summaryNote' in data) || (data.summaryNote is string && data.summaryNote.size() <= 600));
+    }
+
+    function isValidTimelineEvent(data) {
+      return data.keys().hasAll(['patientId', 'eventDate', 'eventType', 'title', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'eventDate', 'eventType', 'title', 'facilityName', 'notes', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        data.eventDate is string && data.eventDate.size() <= 40 &&
+        data.eventType in ['visit', 'lab', 'procedure', 'referral', 'discharge', 'follow_up'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        isValidBoundedList(data.authorizedUids, 20) &&
+        data.patientId in data.authorizedUids &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600));
+    }
+
+    function isValidCareJourney(data) {
+      return data.keys().hasAll(['patientId', 'title', 'stage', 'steps', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'title', 'facilityId', 'facilityName', 'stage', 'steps', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.stage in ['preparation', 'scheduled', 'in_visit', 'follow_up', 'completed'] &&
+        isValidBoundedList(data.steps, 20) &&
+        isValidBoundedList(data.authorizedUids, 20) &&
+        data.patientId in data.authorizedUids;
+    }
+
+    function isValidAppointment(data) {
+      return data.keys().hasAll(['patientId', 'facilityName', 'department', 'scheduledAt', 'status', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'facilityId', 'facilityName', 'department', 'scheduledAt', 'status', 'readinessItems', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        (!('facilityId' in data) || isValidId(data.facilityId)) &&
+        data.facilityName is string && data.facilityName.size() >= 1 && data.facilityName.size() <= 160 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.scheduledAt is string && data.scheduledAt.size() <= 64 &&
+        data.status in ['scheduled', 'ready', 'completed', 'cancelled', 'no_show'] &&
+        isValidBoundedList(data.authorizedUids, 20) &&
+        data.patientId in data.authorizedUids &&
+        (!('readinessItems' in data) || isValidBoundedList(data.readinessItems, 20));
+    }
+
+    function isValidFollowUp(data) {
+      return data.keys().hasAll(['patientId', 'title', 'dueDate', 'status', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'title', 'dueDate', 'facilityName', 'status', 'notes', 'authorizedUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.dueDate is string && data.dueDate.size() <= 40 &&
+        data.status in ['pending', 'completed', 'overdue'] &&
+        isValidBoundedList(data.authorizedUids, 20) &&
+        data.patientId in data.authorizedUids;
+    }
+
+    function isValidCaregiverPermission(data) {
+      return data.keys().hasAll(['patientId', 'caregiverEmail', 'relationship', 'scopes', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'patientName', 'caregiverUid', 'caregiverEmail', 'caregiverName', 'relationship', 'scopes', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        data.caregiverEmail is string && data.caregiverEmail.size() >= 3 && data.caregiverEmail.size() <= 200 &&
+        data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 60 &&
+        isValidBoundedList(data.scopes, 10) &&
+        data.status in ['active', 'revoked'];
+    }
+
+    function isValidCostRecord(data) {
+      return data.keys().hasAll(['patientId', 'facilityName', 'procedureName', 'minEstimateInr', 'maxEstimateInr', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'facilityId', 'facilityName', 'procedureName', 'minEstimateInr', 'maxEstimateInr', 'schemeCoverage', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        data.facilityName is string && data.facilityName.size() <= 160 &&
+        data.procedureName is string && data.procedureName.size() <= 160 &&
+        data.minEstimateInr is number && data.maxEstimateInr is number;
+    }
+
+    function isValidInsuranceChecklist(data) {
+      return data.keys().hasAll(['patientId', 'schemeName', 'items', 'readinessPercent', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['patientId', 'schemeName', 'policyReference', 'items', 'readinessPercent', 'createdAt', 'updatedAt']) &&
+        isValidId(data.patientId) &&
+        data.schemeName is string && data.schemeName.size() <= 120 &&
+        isValidBoundedList(data.items, 20) &&
+        data.readinessPercent is number;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['submittedBy', 'facilityId', 'category', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['submittedBy', 'facilityId', 'facilityName', 'category', 'description', 'status', 'resolutionNote', 'createdAt', 'updatedAt']) &&
+        isValidId(data.submittedBy) &&
+        isValidId(data.facilityId) &&
+        data.category in ['wait_time', 'accessibility', 'billing', 'information_accuracy', 'staff_coordination', 'other'] &&
+        data.description is string && data.description.size() >= 3 && data.description.size() <= 800 &&
+        data.status in ['submitted', 'under_review', 'resolved'] &&
+        (!('resolutionNote' in data) || (data.resolutionNote is string && data.resolutionNote.size() <= 500));
+    }
+
+    function isValidHospitalOperation(data) {
+      return data.keys().hasAll(['facilityId', 'ownerId', 'authorizedUids', 'title', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['facilityId', 'facilityName', 'ownerId', 'authorizedUids', 'title', 'category', 'status', 'quantity', 'threshold', 'unit', 'shiftWindow', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.facilityId) &&
+        isValidId(data.ownerId) &&
+        isValidBoundedList(data.authorizedUids, 25) &&
+        data.ownerId in data.authorizedUids &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.status is string && data.status.size() >= 1 && data.status.size() <= 60 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600));
+    }
+
+    function isValidDisruption(data) {
+      return data.keys().hasAll(['title', 'zone', 'severity', 'status', 'isPublicCatalog', 'reportedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'zone', 'severity', 'status', 'affectedFacilityIds', 'description', 'reportedBy', 'isPublicCatalog', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.zone is string && data.zone.size() <= 80 &&
+        data.severity in ['low', 'moderate', 'high', 'critical'] &&
+        data.status in ['active', 'monitoring', 'resolved'] &&
+        data.isPublicCatalog is bool &&
+        isValidId(data.reportedBy) &&
+        (!('affectedFacilityIds' in data) || isValidBoundedList(data.affectedFacilityIds, 20)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600));
+    }
+
+    function isValidSimulation(data) {
+      return data.keys().hasAll(['createdBy', 'title', 'surgeMultiplier', 'staffAvailabilityPct', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['createdBy', 'title', 'surgeMultiplier', 'staffAvailabilityPct', 'bedTurnoverHours', 'projectedOverflowRisk', 'summary', 'createdAt', 'updatedAt']) &&
+        isValidId(data.createdBy) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.surgeMultiplier is number &&
+        data.staffAvailabilityPct is number;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientId', 'type', 'title', 'message', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['recipientId', 'type', 'title', 'message', 'read', 'link', 'createdAt']) &&
+        isValidId(data.recipientId) &&
+        data.type in ['referral', 'appointment', 'follow_up', 'facility_change', 'verification', 'low_stock', 'equipment', 'handover', 'disruption'] &&
+        data.title is string && data.title.size() <= 160 &&
+        data.message is string && data.message.size() <= 400 &&
+        data.read is bool;
+    }
+
+    function isValidConsent(data) {
+      return data.keys().hasAll(['userId', 'scope', 'granted', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'scope', 'purpose', 'action', 'granted', 'retentionDays', 'policyVersion', 'expiresAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        data.scope is string && data.scope.size() <= 120 &&
+        data.granted is bool &&
+        (!('action' in data) || data.action in ['granted', 'withdrawn']) &&
+        (!('retentionDays' in data) || (data.retentionDays is number && data.retentionDays >= 30 && data.retentionDays <= 3650));
+    }
+
+    function isValidPrivacyRequest(data) {
+      return data.keys().hasAll(['userId', 'type', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'type', 'status', 'reason', 'retentionDays', 'resolutionNotes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        data.type in ['data_export', 'account_deletion'] &&
+        data.status in ['submitted', 'in_review', 'completed', 'cancelled'] &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 500)) &&
+        (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 400));
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorRole', 'action', 'resourceType', 'resourceId', 'createdAt']) &&
+        data.keys().hasOnly(['actorId', 'actorRole', 'action', 'resourceType', 'resourceId', 'targetUserId', 'facilityId', 'details', 'createdAt']) &&
+        isValidId(data.actorId) &&
+        data.actorRole is string && data.actorRole.size() <= 64 &&
+        data.action is string && data.action.size() <= 120 &&
+        data.resourceType is string && data.resourceType.size() <= 80 &&
+        data.resourceId is string && data.resourceId.size() <= 128 &&
+        (!('targetUserId' in data) || (data.targetUserId is string && data.targetUserId.size() <= 128)) &&
+        (!('facilityId' in data) || (data.facilityId is string && data.facilityId.size() <= 128)) &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 500));
+    }
+
+    // 4. Collection Rules
+
+    // Connection check doc (read-only ping)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // One-time Platform Admin Bootstrap Lock (no hardcoded email bypass)
+    match /config/{configId} {
+      allow get: if isSignedInAndVerified() && configId == 'adminBootstrap';
+      allow create: if isSignedInAndVerified() &&
+        configId == 'adminBootstrap' &&
+        !exists(/databases/$(database)/documents/config/adminBootstrap) &&
+        incoming().keys().hasAll(['claimedBy', 'claimedMode', 'createdAt']) &&
+        incoming().keys().hasOnly(['claimedBy', 'claimedMode', 'createdAt']) &&
+        incoming().claimedBy == request.auth.uid &&
+        incoming().claimedMode is string && incoming().claimedMode.size() <= 40 &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Users & PII isolation
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isPlatformAdmin());
+      allow list: if isSignedInAndVerified() && (resource.data.uid == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidId(userId) && isSignedInAndVerified() && isOwner(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isSelfAssignableRole(incoming().role) &&
+        (!('hospitalId' in incoming()) || incoming().hospitalId == '') &&
+        (!('staffApproved' in incoming()) || incoming().staffApproved == false);
+      allow update: if isValidId(userId) && isSignedInAndVerified() &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isPlatformAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'language', 'theme', 'requestedRole', 'emergencyContact',
+            'retentionDays', 'privacyPolicyAcceptedAt', 'updatedAt'
+          ]))
+        );
+    }
+
+    // Platform Admin markers: atomic one-time bootstrap OR existing platform_admin grant
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create: if isValidId(userId) && isSignedInAndVerified() &&
+        incoming().keys().hasAll(['uid', 'createdAt']) &&
+        incoming().keys().hasOnly(['uid', 'claimedMode', 'createdAt']) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time && (
+          isPlatformAdmin() ||
+          (isOwner(userId) &&
+            !exists(/databases/$(database)/documents/config/adminBootstrap) &&
+            getAfter(/databases/$(database)/documents/config/adminBootstrap).data.claimedBy == request.auth.uid)
+        );
+      allow update, delete: if isValidId(userId) && isPlatformAdmin();
+    }
+
+    // Public Facility Discovery Catalog (Zero patient PII, strict anti-self-verification)
+    match /facilities/{facilityId} {
+      allow get: if isValidId(facilityId) && (resource.data.isPublicCatalog == true || isFacilityStaff(facilityId));
+      allow list: if resource.data.isPublicCatalog == true || isPlatformAdmin();
+      allow create: if isValidId(facilityId) && isPlatformAdmin() &&
+        isValidFacility(incoming()) &&
+        incoming().id == facilityId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(facilityId) && isSignedInAndVerified() &&
+        isValidFacility(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isPlatformAdmin() ||
+          (isApprovedVerifier() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'freshnessStatus', 'reliabilityScore', 'verificationStatus', 'lastVerifiedAt', 'verifiedBy', 'updatedAt'
+          ])) ||
+          (isFacilityAdmin(facilityId) &&
+            incoming().verificationStatus == 'reported' &&
+            incoming().reportedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'phone', 'specialties', 'services', 'accessibility', 'queueEstimateMins', 'costRangeInr',
+              'emergencyAvailable', 'downtimeNotice', 'sourceName', 'sourceUrl', 'verificationStatus',
+              'reportedBy', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(facilityId) && isPlatformAdmin();
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isValidId(departmentId) && (resource.data.isPublicCatalog == true || isFacilityStaff(resource.data.facilityId));
+      allow list: if resource.data.isPublicCatalog == true || (isSignedInAndVerified() && request.auth.uid in resource.data.authorizedUids) || isPlatformAdmin();
+      allow create: if isValidId(departmentId) && isValidDepartment(incoming()) &&
+        isFacilityStaff(incoming().facilityId) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(departmentId) && isValidDepartment(incoming()) &&
+        isFacilityStaff(existing().facilityId) &&
+        incoming().facilityId == existing().facilityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(departmentId) && isPlatformAdmin();
+    }
+
+    match /verifications/{verificationId} {
+      allow get: if isValidId(verificationId) && isSignedInAndVerified() && (resource.data.reviewerId == request.auth.uid || isApprovedVerifier());
+      allow list: if isSignedInAndVerified() && (resource.data.reviewerId == request.auth.uid || isApprovedVerifier());
+      allow create: if isValidId(verificationId) && isApprovedVerifier() &&
+        isValidVerification(incoming()) &&
+        incoming().reviewerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(verificationId) && isApprovedVerifier() &&
+        isValidVerification(incoming()) &&
+        incoming().reviewerId == existing().reviewerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+    }
+
+    match /dataConflicts/{conflictId} {
+      allow get: if isValidId(conflictId) && isSignedInAndVerified() && (resource.data.reportedBy == request.auth.uid || isApprovedVerifier());
+      allow list: if isSignedInAndVerified() && (resource.data.reportedBy == request.auth.uid || isApprovedVerifier());
+      allow create: if isValidId(conflictId) && isSignedInAndVerified() &&
+        isValidDataConflict(incoming()) &&
+        incoming().reportedBy == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(conflictId) && isApprovedVerifier() &&
+        isValidDataConflict(incoming()) &&
+        incoming().reportedBy == existing().reportedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isPlatformAdmin() || (existing().status != 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNotes', 'resolvedBy', 'updatedAt'])));
+    }
+
+    // Patient Coordination & Caregiver-Authorized Collections
+    // Strict patient/authorizedUids/assigned-facility isolation (no blanket admin read of clinical payloads)
+    match /referrals/{referralId} {
+      allow get: if isValidId(referralId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids ||
+        isFacilityStaff(resource.data.toFacilityId) ||
+        ('fromFacilityId' in resource.data && isFacilityStaff(resource.data.fromFacilityId))
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids ||
+        isFacilityStaff(resource.data.toFacilityId) ||
+        ('fromFacilityId' in resource.data && isFacilityStaff(resource.data.fromFacilityId))
+      );
+      allow create: if isValidId(referralId) && isSignedInAndVerified() &&
+        isValidReferral(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(referralId) && isSignedInAndVerified() &&
+        isValidReferral(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (!(existing().status in ['completed', 'declined']) &&
+            isFacilityStaff(existing().toFacilityId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'authorizedUids', 'updatedAt'])) ||
+          (existing().patientId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['consentToken', 'consentExpiresAt', 'authorizedUids', 'notes', 'updatedAt']))
+        );
+    }
+
+    match /medicalDocuments/{docId} {
+      allow get: if isValidId(docId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow create: if isValidId(docId) && isSignedInAndVerified() &&
+        isValidMedicalDocument(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && isSignedInAndVerified() &&
+        isValidMedicalDocument(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().patientId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'summaryNote', 'sharedWithFamily', 'authorizedUids', 'storagePath', 'storageStatus', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /medicalTimeline/{eventId} {
+      allow get: if isValidId(eventId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow create: if isValidId(eventId) && isSignedInAndVerified() &&
+        isValidTimelineEvent(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(eventId) && isSignedInAndVerified() &&
+        isValidTimelineEvent(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().patientId == request.auth.uid;
+      allow delete: if isValidId(eventId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /careJourneys/{journeyId} {
+      allow get: if isValidId(journeyId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow create: if isValidId(journeyId) && isSignedInAndVerified() &&
+        isValidCareJourney(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(journeyId) && isSignedInAndVerified() &&
+        isValidCareJourney(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().patientId == request.auth.uid;
+      allow delete: if isValidId(journeyId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /appointments/{appointmentId} {
+      allow get: if isValidId(appointmentId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids ||
+        ('facilityId' in resource.data && isFacilityStaff(resource.data.facilityId))
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids ||
+        ('facilityId' in resource.data && isFacilityStaff(resource.data.facilityId))
+      );
+      allow create: if isValidId(appointmentId) && isSignedInAndVerified() &&
+        isValidAppointment(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(appointmentId) && isSignedInAndVerified() &&
+        isValidAppointment(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          existing().patientId == request.auth.uid ||
+          ('facilityId' in existing() && isFacilityStaff(existing().facilityId))
+        );
+      allow delete: if isValidId(appointmentId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /followUps/{followUpId} {
+      allow get: if isValidId(followUpId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        request.auth.uid in resource.data.authorizedUids
+      );
+      allow create: if isValidId(followUpId) && isSignedInAndVerified() &&
+        isValidFollowUp(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(followUpId) && isSignedInAndVerified() &&
+        isValidFollowUp(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().patientId == request.auth.uid;
+      allow delete: if isValidId(followUpId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /caregiverPermissions/{permissionId} {
+      allow get: if isValidId(permissionId) && isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        (resource.data.status == 'active' && (
+          resource.data.caregiverUid == request.auth.uid ||
+          resource.data.caregiverEmail == request.auth.token.email
+        ))
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.patientId == request.auth.uid ||
+        resource.data.caregiverUid == request.auth.uid ||
+        resource.data.caregiverEmail == request.auth.token.email
+      );
+      allow create: if isValidId(permissionId) && isSignedInAndVerified() &&
+        isValidCaregiverPermission(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(permissionId) && isSignedInAndVerified() &&
+        isValidCaregiverPermission(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          existing().patientId == request.auth.uid ||
+          (existing().status == 'active' &&
+            existing().caregiverEmail == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['caregiverUid', 'caregiverName', 'updatedAt']) &&
+            incoming().caregiverUid == request.auth.uid)
+        );
+      allow delete: if isValidId(permissionId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /costRecords/{costId} {
+      allow get: if isValidId(costId) && isSignedInAndVerified() && resource.data.patientId == request.auth.uid;
+      allow list: if isSignedInAndVerified() && resource.data.patientId == request.auth.uid;
+      allow create: if isValidId(costId) && isSignedInAndVerified() &&
+        isValidCostRecord(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(costId) && isSignedInAndVerified() &&
+        isValidCostRecord(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().patientId == request.auth.uid;
+      allow delete: if isValidId(costId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /insuranceChecklists/{checklistId} {
+      allow get: if isValidId(checklistId) && isSignedInAndVerified() && resource.data.patientId == request.auth.uid;
+      allow list: if isSignedInAndVerified() && resource.data.patientId == request.auth.uid;
+      allow create: if isValidId(checklistId) && isSignedInAndVerified() &&
+        isValidInsuranceChecklist(incoming()) &&
+        incoming().patientId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(checklistId) && isSignedInAndVerified() &&
+        isValidInsuranceChecklist(incoming()) &&
+        incoming().patientId == existing().patientId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().patientId == request.auth.uid;
+      allow delete: if isValidId(checklistId) && isSignedInAndVerified() && existing().patientId == request.auth.uid;
+    }
+
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isSignedInAndVerified() && (
+        resource.data.submittedBy == request.auth.uid ||
+        isFacilityStaff(resource.data.facilityId)
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.submittedBy == request.auth.uid ||
+        isFacilityStaff(resource.data.facilityId)
+      );
+      allow create: if isValidId(feedbackId) && isSignedInAndVerified() &&
+        isValidFeedback(incoming()) &&
+        incoming().submittedBy == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(feedbackId) && isSignedInAndVerified() &&
+        isFacilityStaff(existing().facilityId) &&
+        isValidFeedback(incoming()) &&
+        incoming().submittedBy == existing().submittedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isPlatformAdmin() || (existing().status != 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'updatedAt'])));
+    }
+
+    // Hospital Operations Collections — Strictly scoped to assigned hospitalId
+    match /staffShifts/{shiftId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(shiftId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(shiftId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(shiftId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    match /equipment/{equipmentId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(equipmentId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(equipmentId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(equipmentId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    match /inventory/{inventoryId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(inventoryId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(inventoryId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inventoryId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    match /bedTurnover/{bedId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(bedId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(bedId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(bedId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    match /handoverLogs/{logId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(logId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(logId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(logId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    match /downtimeAlerts/{alertId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(alertId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(alertId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(alertId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    match /resourceGaps/{gapId} {
+      allow get, list: if isSignedInAndVerified() && isFacilityStaff(resource.data.facilityId);
+      allow create: if isValidId(gapId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(incoming().facilityId) && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(gapId) && isSignedInAndVerified() && isValidHospitalOperation(incoming()) && isFacilityStaff(existing().facilityId) && incoming().facilityId == existing().facilityId && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(gapId) && isSignedInAndVerified() && isFacilityStaff(existing().facilityId);
+    }
+
+    // Network Intelligence & Governance
+    match /disruptions/{disruptionId} {
+      allow get: if isValidId(disruptionId) && (resource.data.isPublicCatalog == true || isAnyApprovedOperationalRole());
+      allow list: if resource.data.isPublicCatalog == true || isPlatformAdmin();
+      allow create: if isValidId(disruptionId) && isAnyApprovedOperationalRole() &&
+        isValidDisruption(incoming()) &&
+        incoming().reportedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(disruptionId) && isAnyApprovedOperationalRole() &&
+        isValidDisruption(incoming()) &&
+        incoming().reportedBy == existing().reportedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().reportedBy == request.auth.uid || isPlatformAdmin());
+      allow delete: if isValidId(disruptionId) && isPlatformAdmin();
+    }
+
+    match /simulations/{simulationId} {
+      allow get: if isValidId(simulationId) && isSignedInAndVerified() && (resource.data.createdBy == request.auth.uid || isPlatformAdmin());
+      allow list: if isSignedInAndVerified() && (resource.data.createdBy == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidId(simulationId) && isSignedInAndVerified() &&
+        isValidSimulation(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(simulationId) && isSignedInAndVerified() &&
+        isValidSimulation(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().createdBy == request.auth.uid || isPlatformAdmin());
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedInAndVerified() && (resource.data.recipientId == request.auth.uid || isPlatformAdmin());
+      allow list: if isSignedInAndVerified() && (resource.data.recipientId == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidId(notificationId) && isSignedInAndVerified() &&
+        isValidNotification(incoming()) &&
+        (incoming().recipientId == request.auth.uid || isAnyApprovedOperationalRole()) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(notificationId) && isSignedInAndVerified() &&
+        isValidNotification(incoming()) &&
+        incoming().recipientId == existing().recipientId &&
+        incoming().createdAt == existing().createdAt &&
+        (existing().recipientId == request.auth.uid || isPlatformAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isSignedInAndVerified() && (existing().recipientId == request.auth.uid || isPlatformAdmin());
+    }
+
+    match /consents/{consentId} {
+      allow get: if isValidId(consentId) && isSignedInAndVerified() && (resource.data.userId == request.auth.uid || isPlatformAdmin());
+      allow list: if isSignedInAndVerified() && (resource.data.userId == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidId(consentId) && isSignedInAndVerified() &&
+        isValidConsent(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(consentId) && isSignedInAndVerified() &&
+        isValidConsent(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().userId == request.auth.uid;
+    }
+
+    match /privacyRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedInAndVerified() && (resource.data.userId == request.auth.uid || isPlatformAdmin());
+      allow list: if isSignedInAndVerified() && (resource.data.userId == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidId(requestId) && isSignedInAndVerified() &&
+        isValidPrivacyRequest(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isSignedInAndVerified() &&
+        isValidPrivacyRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isPlatformAdmin() ||
+          (existing().userId == request.auth.uid && existing().status == 'submitted' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedInAndVerified() && (
+        resource.data.actorId == request.auth.uid ||
+        ('targetUserId' in resource.data && resource.data.targetUserId == request.auth.uid) ||
+        isPlatformAdmin()
+      );
+      allow list: if isSignedInAndVerified() && (
+        resource.data.actorId == request.auth.uid ||
+        ('targetUserId' in resource.data && resource.data.targetUserId == request.auth.uid) ||
+        isPlatformAdmin()
+      );
+      allow create: if isValidId(logId) && isSignedInAndVerified() &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
